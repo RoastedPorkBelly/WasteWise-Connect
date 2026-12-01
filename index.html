@@ -169,6 +169,13 @@
     position: relative; background: var(--sunken);
   }
   .shot img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+  /* The plate shot shows the WHOLE photo instead of filling the box. Cropping
+     a scene of rubbish is harmless; cropping the end off a number plate loses
+     the only thing the screen exists to show. Wider box, since plate photos
+     are nearly always landscape. */
+  .shot.fit { aspect-ratio: 3 / 2; background: #111714; }
+  .shot.fit img { object-fit: contain; }
   .shot .stamp {
     position: absolute; left: 10px; bottom: 9px;
     font-size: 11px; font-weight: 600; color: #fff;
@@ -471,7 +478,7 @@
 
   <!-- VEHICLE: READ -->
   <div class="screen" id="s-plate" hidden>
-    <div class="shot">
+    <div class="shot fit">
       <img id="plateImg" alt="The number plate you photographed">
     </div>
 

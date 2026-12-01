@@ -44,11 +44,20 @@ var PlateOCR = (function () {
       workerPromise = Tesseract.createWorker('eng', 1, logger ? { logger: logger } : undefined)
         .then(function (worker) {
           return worker.setParameters({
-            /* Plates are uppercase alphanumerics only. Narrowing the charset
-               is the single biggest accuracy win available here. */
-            tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
             /* PSM 7: treat the crop as one line of text. */
             tessedit_pageseg_mode: '7'
+
+            /* Deliberately NO tessedit_char_whitelist.
+               In Tesseract.js 5.1.1, setting a whitelist silently zeroes every
+               confidence score — top level, block and word — while still
+               returning correct text. With minConfidence at 60 that rejects
+               every read, however clear the plate.
+               Measured across clean, blurry, low-contrast and tilted test
+               plates it changed no result either way, so it was costing the
+               only signal that catches a bad read: a misread "BMW 1" as
+               "BUW 1" scores 39 and gets rejected, where a good read scores
+               around 90. parsePlate() below strips punctuation and fixes
+               letter/digit confusion, which is what the whitelist was for. */
           }).then(function () { return worker; });
         })
         .catch(function (err) {
