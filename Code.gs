@@ -13,6 +13,11 @@
 /* ----------------------------------------------------------------- config */
 
 var SHEET_NAME  = 'Reports';
+
+/* Photos go here. Take the ID from the folder's URL — the part after
+   /folders/ in https://drive.google.com/drive/folders/<THIS BIT>
+   Leave it empty and setup() creates a folder called FOLDER_NAME instead. */
+var FOLDER_ID   = '1UT06ApF7tHnezVxyLiId8kxltNp9zm7P';
 var FOLDER_NAME = 'WasteWise Photos';
 
 /* Report numbers start just above this, so the first report is no. 148. */
@@ -65,17 +70,35 @@ function setup() {
 
   var props = PropertiesService.getScriptProperties();
 
-  if (!props.getProperty('folderId')) {
-    var existing = DriveApp.getFoldersByName(FOLDER_NAME);
-    var folder = existing.hasNext() ? existing.next() : DriveApp.createFolder(FOLDER_NAME);
+  var folder;
+
+  if (FOLDER_ID) {
+    try {
+      folder = DriveApp.getFolderById(FOLDER_ID);
+    } catch (err) {
+      throw new Error(
+        'FOLDER_ID "' + FOLDER_ID + '" could not be opened. Check that the ID is ' +
+        'the part after /folders/ in the folder URL, and that this Google ' +
+        'account can open it.');
+    }
+    /* Overwrite rather than skip, so changing FOLDER_ID and re-running setup()
+       actually moves where new photos land. */
     props.setProperty('folderId', folder.getId());
+
+  } else if (!props.getProperty('folderId')) {
+    var existing = DriveApp.getFoldersByName(FOLDER_NAME);
+    folder = existing.hasNext() ? existing.next() : DriveApp.createFolder(FOLDER_NAME);
+    props.setProperty('folderId', folder.getId());
+
+  } else {
+    folder = DriveApp.getFolderById(props.getProperty('folderId'));
   }
 
   if (!props.getProperty('lastReportNo')) {
     props.setProperty('lastReportNo', String(START_NUMBER));
   }
 
-  return 'Setup complete. Folder: ' + FOLDER_NAME + ', sheet: ' + SHEET_NAME;
+  return 'Setup complete. Sheet: ' + SHEET_NAME + ', photos go to: ' + folder.getName();
 }
 
 /* ------------------------------------------------------------- web app io */

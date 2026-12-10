@@ -28,6 +28,11 @@ var PlateOCR = (function () {
   var DEFAULT_MIN_CONFIDENCE = 60;
   var UPSCALE = 2;
 
+  /* The whole-image pass scores much lower than a framed read — a correct
+     plate in a whole-car shot comes back around 40 — so it gets its own floor
+     and leans on an exact shape match instead. See scanWholeImage(). */
+  var WHOLE_IMAGE_MIN_CONFIDENCE = 30;
+
   /* Malaysian plates run letters-then-digits, so the same misread can be
      resolved by position: "0" is an O in the letter group and a zero in the
      digit group. */
@@ -129,10 +134,28 @@ var PlateOCR = (function () {
   /* ---------------------------------------------------------------- parsing */
 
   /**
+   * Plate shapes seen on Malaysian vehicles, matched against the text with all
+   * separators stripped. A read matching one of these is taken at face value.
+   *
+   * The second shape matters: "6D 4923 Q" is a real plate, and treating every
+   * plate as letters-then-digits used to "correct" its leading 6 into a G.
+   */
+  var SHAPES = [
+    /^([A-Z]{1,3})(\d{1,4})([A-Z]?)$/,     /* WXY 1234, WD 7788 A */
+    /^(\d[A-Z]{1,2})(\d{1,4})([A-Z]?)$/    /* 6D 4923 Q           */
+  ];
+
+  function format(prefix, digits, suffix) {
+    return prefix + ' ' + digits + (suffix ? ' ' + suffix : '');
+  }
+
+  /**
    * Turn raw OCR text into a Malaysian plate.
-   * Tries every plausible split between the letter group (1–3) and the digit
-   * group (1–4), with an optional trailing letter, and keeps whichever needs
-   * the fewest character corrections.
+   *
+   * First it checks whether the text already reads as a plate and leaves it
+   * alone if so. Only when nothing matches does it assume letters-then-digits
+   * and start fixing OCR confusions by position, keeping whichever split needs
+   * the fewest corrections.
    */
   function parsePlate(rawText, confidence) {
     var conf = Math.round(confidence || 0);
@@ -142,6 +165,22 @@ var PlateOCR = (function () {
       return { ok: false, confidence: conf, raw: rawText };
     }
 
+    /* 1. Already a plate: do not touch it. Correcting a correct read is worse
+          than failing to read at all, because it accuses the wrong vehicle. */
+    for (var sh = 0; sh < SHAPES.length; sh++) {
+      var hit = SHAPES[sh].exec(s);
+      if (hit) {
+        return {
+          ok: true,
+          plate: format(hit[1], hit[2], hit[3]),
+          corrections: 0,
+          confidence: conf,
+          raw: rawText
+        };
+      }
+    }
+
+    /* 2. Not a clean plate: assume letters-then-digits and repair by position. */
     var best = null;
 
     for (var tail = 0; tail <= 1; tail++) {
@@ -189,7 +228,7 @@ var PlateOCR = (function () {
         }
 
         if (best === null || fixes < best.fixes) {
-          best = { fixes: fixes, plate: letters + ' ' + digits + suffix };
+          best = { fixes: fixes, plate: format(letters, digits, suffix) };
         }
       }
     }
@@ -224,23 +263,84 @@ var PlateOCR = (function () {
       return Promise.reject(err);
     }
 
-    return getWorker(opts.logger)
-      .then(function (worker) { return worker.recognize(canvas); })
-      .then(function (out) {
-        var parsed = parsePlate(out.data.text, out.data.confidence);
-        parsed.canvas = canvas;
+    return getWorker(opts.logger).then(function (worker) {
 
-        /* Below the floor we deliberately return ok:false rather than a guess.
-           A wrong plate on a dumping report is worse than no plate — the photo
-           still reaches management, who can read it themselves. */
-        if (parsed.ok && parsed.confidence < floor) {
-          return {
-            ok: false, confidence: parsed.confidence,
-            raw: parsed.raw, canvas: canvas, reason: 'low-confidence'
-          };
+      /* Pass 1 — the guide box, read as one line of text. This is the good
+         case: the resident framed the plate the way the screen asked. */
+      return recognizeWith(worker, canvas, 7).then(function (out) {
+        var parsed = parsePlate(out.data.text, out.data.confidence);
+
+        if (parsed.ok && parsed.confidence >= floor) {
+          parsed.canvas = canvas;
+          parsed.pass = 'framed';
+          return parsed;
         }
-        return parsed;
+
+        /* Pass 2 — the whole photo, every line. A gallery photo of a whole car
+           has the plate somewhere in the frame rather than filling it, and a
+           single-line read of that returns nothing at all. Costs about another
+           second, and only runs when pass 1 found nothing usable. */
+        return scanWholeImage(worker, source).then(function (found) {
+          if (found) {
+            found.canvas = canvas;
+            found.pass = 'whole-image';
+            return found;
+          }
+
+          /* Below the floor we return ok:false rather than a guess. A wrong
+             plate on a dumping report is worse than no plate — the photo still
+             reaches management, who can read it themselves. */
+          return {
+            ok: false,
+            confidence: parsed.confidence,
+            raw: parsed.raw,
+            canvas: canvas,
+            reason: parsed.ok ? 'low-confidence' : 'no-plate-pattern'
+          };
+        });
       });
+    });
+  }
+
+  function recognizeWith(worker, canvas, psm) {
+    return worker
+      .setParameters({ tessedit_pageseg_mode: String(psm) })
+      .then(function () { return worker.recognize(canvas); });
+  }
+
+  /**
+   * PSM 6 reads the image as a block of text; check every line it finds.
+   *
+   * Confidence is useless as the filter here. On a whole-car photo the correct
+   * plate line scores about 41 while noise off the bodywork ("bt 2 Ii os p")
+   * scores 30 and still parses once the repair step has had a go at it.
+   *
+   * What does separate them is corrections: the real plate matches a plate
+   * shape exactly, and every noise line needs characters changed to get there.
+   * So this pass accepts ONLY exact shape matches, and keeps the confidence
+   * floor low because a correct read genuinely scores low here.
+   */
+  function scanWholeImage(worker, source) {
+    var full;
+    try {
+      full = preprocess(source, { x: 0, y: 0, w: 1, h: 1 }, 2);
+    } catch (err) {
+      return Promise.resolve(null);
+    }
+
+    return recognizeWith(worker, full, 6).then(function (out) {
+      var lines = (out.data && out.data.lines) || [];
+      var best = null;
+
+      for (var i = 0; i < lines.length; i++) {
+        var p = parsePlate(lines[i].text, lines[i].confidence);
+        if (!p.ok) continue;
+        if (p.corrections !== 0) continue;
+        if (p.confidence < WHOLE_IMAGE_MIN_CONFIDENCE) continue;
+        if (!best || p.confidence > best.confidence) best = p;
+      }
+      return best;
+    });
   }
 
   /* ---------------------------------------------------------------- helpers */
