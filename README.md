@@ -155,24 +155,6 @@ address, you can change the page or move the backend later without reprinting a
 sticker. Free "dynamic QR" services promise the same thing and then start
 charging, leaving your stickers pointing at a dead link.
 
-### 6. Telegram alerts (optional, 5 minutes)
-
-This is the part that genuinely saves management effort — the report arrives in
-a chat they already check instead of a dashboard they must remember to open.
-Photo bytes go straight to Telegram, so the Drive files can stay private.
-
-1. Message **@BotFather** → `/newbot` → follow the prompts.
-2. Put the token in `TELEGRAM_TOKEN` in `Code.gs`.
-3. Create a group with management, add your bot.
-4. Send any message in the group, then open
-   `https://api.telegram.org/bot<YOUR_TOKEN>/getUpdates`
-5. Find `"chat":{"id":-100…}` and put it in `TELEGRAM_CHAT_ID`. Group IDs are
-   negative — keep the minus sign.
-6. Redeploy.
-
-For a Monday summary: **Triggers → Add Trigger → `weeklySummary` →
-Time-driven → Week timer**.
-
 ---
 
 ## How management uses it
