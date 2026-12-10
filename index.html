@@ -590,7 +590,9 @@
 
   el('hotspotName').textContent = HOTSPOT;
   el('hotspotId').textContent = hotspotId ? 'Block 6 · Point ' + hotspotId : 'Desa Mentari';
-  el('hotspotEcho').textContent = HOTSPOT + ', Block 6';
+  /* Without a ?h= parameter HOTSPOT is already "Block 6", and appending the
+     block again reads "Block 6, Block 6". */
+  el('hotspotEcho').textContent = HOTSPOT === 'Block 6' ? HOTSPOT : HOTSPOT + ', Block 6';
 
   /* ------------------------------------------------------------ state */
 
